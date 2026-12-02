@@ -34,6 +34,35 @@ struct mat
   const size_t sz_;
 };
 
+struct mat_d
+{
+    // n.b. this call to new has no alignment specification
+    mat_d(const size_t sz) : data_{ new double[sz * sz] }, sz_{ sz } {}  // constructor
+    ~mat_d() { delete[] data_; }                                 // destructor
+
+    double& operator[](const std::size_t i) { return data_[i]; }
+    const double& operator[](const std::size_t i) const { return data_[i]; }
+
+    bool operator==(const mat& rhs) const
+    {
+        bool b = true;
+        const float tolerance = 0.1f;
+
+        for (int i = 0; i < sz_; i++) {
+            for (int j = 0; j < sz_; j++) {
+                const float diff = std::abs((*this)[i * sz_ + j] - rhs[i * sz_ + j]);
+                b = b && (diff < tolerance);
+            }
+        }
+
+        return b;
+    }
+
+    double* data_;
+    const size_t sz_;
+};
+
+
 void matmul(mat &mres, const mat &m1, const mat &m2)
 {
   for (int i = 0; i < mres.sz_; i++)
@@ -51,7 +80,52 @@ void matmul(mat &mres, const mat &m1, const mat &m2)
 
 void matmul_simd(mat &mres, const mat &m1, const mat &m2)
 {
-  // to do
+    __m128 simd_m1, simd_m2, simd_mres;
+    for (int i = 0; i < mres.sz_; i++)
+    {
+        for (int j = 0; j < mres.sz_; j++)
+        {
+            mres[i * mres.sz_ + j] = 0;
+            for (int k = 0; k < mres.sz_; k+= 4)
+            {
+                //I don't like this solution one bit
+                simd_m1 = _mm_loadu_ps(&m1[i * mres.sz_ + k]);
+                simd_m2 = _mm_set_ps(m2[(k + 3) * mres.sz_ + j],m2[(k + 2) * mres.sz_ + j],m2[(k + 1) * mres.sz_ + j],m2[k * mres.sz_ + j]);
+                
+                simd_mres = _mm_mul_ps(simd_m1, simd_m2);
+
+                simd_mres = _mm_hadd_ps(simd_mres, simd_mres);
+                simd_mres = _mm_hadd_ps(simd_mres, simd_mres);
+
+                //_mm_store_ps(mres.data_, simd_mres);
+                mres[i * mres.sz_ + j] += _mm_cvtss_f32(simd_mres);
+            }
+        }
+    }
+}
+
+void matmul_simd_double(mat_d& mres, const mat_d& m1, const mat_d& m2)
+{
+    __m128d simd_m1, simd_m2, simd_mres;
+
+    for (int i = 0; i < mres.sz_; i++)
+    {
+        for (int j = 0; j < mres.sz_; j++)
+        {
+            mres[i * mres.sz_ + j] = 0;
+            for (int k = 0; k < mres.sz_; k += 2)
+            {
+                simd_m1 = _mm_loadu_pd(&m1[i * mres.sz_ + k]);
+                simd_m2 = _mm_set_pd(m2[(k + 3) * mres.sz_ + j], m2[(k + 2) * mres.sz_ + j]);
+
+                simd_mres = _mm_mul_pd(simd_m1, simd_m2);
+
+                simd_mres = _mm_hadd_pd(simd_mres, simd_mres);
+
+                mres[i * mres.sz_ + j] += _mm_cvtsd_f64(simd_mres);
+            }
+        }
+    }
 }
 
 void print_mat(const mat &m)
@@ -65,6 +139,19 @@ void print_mat(const mat &m)
     std::println();
   }
   std::println();
+}
+
+void print_mat(const mat_d& m)
+{
+    for (int i = 0; i < m.sz_; i++)
+    {
+        for (int j = 0; j < m.sz_; j++)
+        {
+            std::print("{:3} ", m[i * m.sz_ + j]);
+        }
+        std::println();
+    }
+    std::println();
 }
 
 // A simple initialisation pattern. For an 8x8 matrix:
@@ -90,20 +177,37 @@ void init_mat(mat &m)
   }
 }
 
+void init_mat_d(mat_d& m)
+{
+    int count = 1;
+    for (int i = 0; i < m.sz_; i++)
+    {
+        for (int j = 0; j < m.sz_; j++)
+        {
+            m[i * m.sz_ + j] = count++;
+        }
+    }
+}
+
 int main(int argc, char *argv[])
 {
   unsigned int SZ = 1 << 3; // (1 << 10) == 1024
   mat mres{SZ}, m{SZ}, id{SZ}, mres_simd{SZ};
+  mat_d mres_d{ SZ }, m_d{ SZ }, id_d{ SZ }, mres_simd_d{ SZ };
 
   std::println("Each {}x{} matrix is {} bytes.", SZ, SZ, sizeof(float)*SZ*SZ);
 
   init_mat(m);
+  init_mat_d(m_d);
+
 
   using namespace std::chrono;
   time_point<high_resolution_clock> t1, t2;
 
   t1 = high_resolution_clock::now();
   matmul(mres, m, m);
+
+  
   t2 = high_resolution_clock::now();
 
   double d = duration<double, std::milli>(t2-t1).count();
@@ -116,9 +220,18 @@ int main(int argc, char *argv[])
   d = duration<double, std::milli>(t2-t1).count();
   std::println("{:f} milliseconds.", d);
 
+  t1 = high_resolution_clock::now();
+  matmul_simd_double(mres_simd_d, m_d, m_d);
+  t2 = high_resolution_clock::now();
+
+  d = duration<double, std::milli>(t2 - t1).count();
+  std::println("{:f} milliseconds.", d);
+
   print_mat(m);
   print_mat(m);
   print_mat(mres);
+  print_mat(mres_simd);
+  print_mat(mres_simd_d);
 
   const bool correct = mres_simd==mres;
   //assert(correct); // uncomment when you have implemented matmul_simd
