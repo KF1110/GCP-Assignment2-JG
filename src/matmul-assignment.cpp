@@ -80,26 +80,33 @@ void matmul(mat &mres, const mat &m1, const mat &m2)
 
 void matmul_simd(mat &mres, const mat &m1, const mat &m2)
 {
-    __m128 simd_m1, simd_m2, simd_mres;
+    __m128 simd_m1, simd_m2, simd_mres, simd_sum;
+    simd_mres = _mm_set1_ps(0);
     for (int i = 0; i < mres.sz_; i++)
     {
         for (int j = 0; j < mres.sz_; j++)
         {
-            mres[i * mres.sz_ + j] = 0;
+            //mres[i * mres.sz_ + j] = 0;
+            simd_sum = _mm_set1_ps(0);
             for (int k = 0; k < mres.sz_; k+= 4)
             {
                 //I don't like this solution one bit
                 simd_m1 = _mm_loadu_ps(&m1[i * mres.sz_ + k]);
                 simd_m2 = _mm_set_ps(m2[(k + 3) * mres.sz_ + j],m2[(k + 2) * mres.sz_ + j],m2[(k + 1) * mres.sz_ + j],m2[k * mres.sz_ + j]);
                 
-                simd_mres = _mm_mul_ps(simd_m1, simd_m2);
+                simd_sum = _mm_mul_ps(simd_m1, simd_m2);
 
-                simd_mres = _mm_hadd_ps(simd_mres, simd_mres);
-                simd_mres = _mm_hadd_ps(simd_mres, simd_mres);
+                simd_mres = _mm_add_ps(simd_mres, simd_sum);
 
-                //_mm_store_ps(mres.data_, simd_mres);
-                mres[i * mres.sz_ + j] += _mm_cvtss_f32(simd_mres);
+
+
             }
+                
+            simd_mres = _mm_hadd_ps(simd_sum, simd_sum);
+            simd_mres = _mm_hadd_ps(simd_sum, simd_sum);
+
+                //
+                mres[i * mres.sz_ + j] += _mm_cvtss_f32(simd_mres);
         }
     }
 }
@@ -116,7 +123,7 @@ void matmul_simd_double(mat_d& mres, const mat_d& m1, const mat_d& m2)
             for (int k = 0; k < mres.sz_; k += 2)
             {
                 simd_m1 = _mm_loadu_pd(&m1[i * mres.sz_ + k]);
-                simd_m2 = _mm_set_pd(m2[(k + 3) * mres.sz_ + j], m2[(k + 2) * mres.sz_ + j]);
+                simd_m2 = _mm_set_pd(m2[(k + 1) * mres.sz_ + j], m2[(k) * mres.sz_ + j]);
 
                 simd_mres = _mm_mul_pd(simd_m1, simd_m2);
 
